@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html>
+<head><meta charset="utf-8"><title>Fast Sell fee and price tests</title></head>
+<body>
+<pre id="out">running…</pre>
+<script src="../src/fees.js"></script>
+<script>
+  const { sellerReceivesFromBuyerPrice, buyerPriceFromSellerReceives, parsePrice } = SFS.fees;
+  const results = [];
+  function eq(name, actual, expected) {
+    results.push({ name, pass: actual === expected, actual, expected });
+  }
+
+  // Fee math (default wallet: 5% Steam + 10% publisher, 1 cent minimum each)
+  eq('buyer 0.03 -> seller 0.01', sellerReceivesFromBuyerPrice(3), 1);
+  eq('buyer 0.10 -> seller 0.08', sellerReceivesFromBuyerPrice(10), 8);
+  eq('buyer 1.00 -> seller 0.88', sellerReceivesFromBuyerPrice(100), 88);
+  eq('seller 0.01 -> buyer 0.03', buyerPriceFromSellerReceives(1).amount, 3);
+  eq('seller 1.00 -> buyer 1.15', buyerPriceFromSellerReceives(100).amount, 115);
+  eq('no publisher fee: buyer 1.00 -> seller 0.96', sellerReceivesFromBuyerPrice(100, 0), 96);
+  // Round trip: for every seller amount, buyer price maps back to it
+  let roundTripOk = true;
+  for (let s = 1; s <= 5000; s++) {
+    const b = buyerPriceFromSellerReceives(s).amount;
+    if (sellerReceivesFromBuyerPrice(b) !== s) { roundTripOk = false; results.push({ name: 'round trip ' + s, pass: false, actual: sellerReceivesFromBuyerPrice(b), expected: s }); break; }
+  }
+  eq('round trip seller 0.01..50.00', roundTripOk, true);
+  // Seller amount never exceeds buyer price and never goes negative
+  let monotonic = true;
+  for (let b = 3, prev = 0; b <= 5000; b++) {
+    const s = sellerReceivesFromBuyerPrice(b);
+    if (s < prev || s >= b) { monotonic = false; break; }
+    prev = s;
+  }
+  eq('seller amount rises with buyer price', monotonic, true);
+
+  // Price parsing
+  eq('$0.05', parsePrice('$0.05'), 5);
+  eq('$1,234.56', parsePrice('$1,234.56'), 123456);
+  eq('0,05€', parsePrice('0,05€'), 5);
+  eq('1.234,56€', parsePrice('1.234,56€'), 123456);
+  eq('CDN$ 1.20', parsePrice('CDN$ 1.20'), 120);
+  eq('¥ 1,234', parsePrice('¥ 1,234'), 123400);
+  eq('1 234,56 pуб.', parsePrice('1 234,56 pуб.'), 123456);
+  eq('R$ 2,5', parsePrice('R$ 2,5'), 250);
+  eq('12', parsePrice('12'), 1200);
+  eq('empty', parsePrice(''), null);
+  eq('undefined', parsePrice(undefined), null);
+
+  const failed = results.filter((r) => !r.pass);
+  document.title = failed.length ? `FAIL ${failed.length}` : `PASS ${results.length}`;
+  document.getElementById('out').textContent =
+    results.map((r) => `${r.pass ? 'ok  ' : 'FAIL'} ${r.name}${r.pass ? '' : `  got ${r.actual}, want ${r.expected}`}`).join('\n') +
+    `\n\n${results.length - failed.length}/${results.length} passed`;
+</script>
+</body>
+</html>

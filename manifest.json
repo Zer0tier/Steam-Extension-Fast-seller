@@ -1,0 +1,40 @@
+{
+  "manifest_version": 3,
+  "name": "Steam Fast Seller",
+  "version": "0.1.0",
+  "description": "Bulk-sell Steam inventory items: pick quantities, check market prices, and list many items at once.",
+  "permissions": ["storage"],
+  "host_permissions": ["https://steamcommunity.com/*"],
+  "background": {
+    "service_worker": "src/background.js"
+  },
+  "action": {
+    "default_title": "Steam Fast Seller"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://steamcommunity.com/id/*/inventory*",
+        "https://steamcommunity.com/profiles/*/inventory*"
+      ],
+      "js": ["src/page-bridge.js"],
+      "world": "MAIN",
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://steamcommunity.com/id/*/inventory*",
+        "https://steamcommunity.com/profiles/*/inventory*"
+      ],
+      "js": [
+        "src/fees.js",
+        "src/rate-limiter.js",
+        "src/steam-api.js",
+        "src/panel.js",
+        "src/content.js"
+      ],
+      "css": ["src/panel.css"],
+      "run_at": "document_idle"
+    }
+  ]
+}

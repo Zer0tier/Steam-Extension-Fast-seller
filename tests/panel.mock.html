@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Fast Sell panel (mock Steam)</title>
+<link rel="stylesheet" href="../src/panel.css">
+<style>body { background: #1b2838; margin: 0; height: 100vh; }</style>
+</head>
+<body>
+<!--
+  Opens the Fast Sell panel against a fake Steam: no network requests leave the page.
+  Every fetch to steamcommunity.com is answered by the mock below, and each
+  sellitem request is recorded in window.mockSold.
+-->
+<script>
+  // --- chrome.* stubs -------------------------------------------------------
+  const store = {};
+  const area = {
+    get: async (k) => (k in store ? { [k]: store[k] } : {}),
+    set: async (obj) => Object.assign(store, obj),
+  };
+  window.chrome = { storage: { local: area, sync: area }, runtime: { onMessage: { addListener() {} } } };
+
+  // --- page globals the bridge reads ---------------------------------------
+  window.g_steamID = '76561198000000000';
+  window.g_sessionID = 'mocksession';
+  window.g_ActiveUser = { strSteamId: '76561198000000000' };
+  window.g_ActiveInventory = { appid: 753, contextid: '6' };
+  window.g_rgWalletInfo = {
+    wallet_currency: 1, wallet_fee: 1, wallet_fee_minimum: 1, wallet_fee_percent: '0.05',
+    wallet_publisher_fee_percent_default: '0.10', wallet_fee_base: 0,
+  };
+  window.GetCurrencyCode = () => 'USD';
+
+  // --- fake Steam -----------------------------------------------------------
+  const descriptions = [
+    { classid: '1', instanceid: '0', market_hash_name: '440-Scout Card', market_name: 'Scout (Trading Card)', type: 'Team Fortress 2 Trading Card', marketable: 1 },
+    { classid: '2', instanceid: '0', market_hash_name: '753-Sack of Gems', market_name: 'Sack of Gems', type: 'Steam Gems', marketable: 1 },
+    { classid: '3', instanceid: '0', market_hash_name: '570-Emoticon', market_name: ':dota: Emoticon', type: 'Dota 2 Emoticon', marketable: 1 },
+    { classid: '4', instanceid: '0', market_hash_name: 'Gift', market_name: 'Untradable Gift', type: 'Gift', marketable: 0 },
+  ];
+  const assets = [
+    { assetid: '101', classid: '1', instanceid: '0', amount: '1' },
+    { assetid: '102', classid: '1', instanceid: '0', amount: '1' },
+    { assetid: '103', classid: '1', instanceid: '0', amount: '1' },
+    { assetid: '201', classid: '2', instanceid: '0', amount: '7' },
+    { assetid: '301', classid: '3', instanceid: '0', amount: '1' },
+    { assetid: '401', classid: '4', instanceid: '0', amount: '1' },
+  ];
+  const prices = {
+    '440-Scout Card': { success: true, lowest_price: '$0.12', median_price: '$0.10', volume: '1,204' },
+    '753-Sack of Gems': { success: true, lowest_price: '$0.40', median_price: '$0.41', volume: '88' },
+    '570-Emoticon': { success: true, lowest_price: '$0.05', median_price: '$0.20', volume: '3' },
+  };
+  window.mockSold = [];
+  window.mockPriceCalls = 0;
+  const json = (obj, status = 200) => new Response(JSON.stringify(obj), { status, headers: { 'Content-Type': 'application/json' } });
+  window.fetch = async (url, opts = {}) => {
+    const u = new URL(url, location.href);
+    if (u.pathname.startsWith('/inventory/')) {
+      return json({ success: 1, assets, descriptions, total_inventory_count: assets.length });
+    }
+    if (u.pathname === '/market/priceoverview/') {
+      window.mockPriceCalls++;
+      const p = prices[u.searchParams.get('market_hash_name')];
+      return p ? json(p) : json({ success: false }, 500);
+    }
+    if (u.pathname === '/market/sellitem/') {
+      const body = Object.fromEntries(new URLSearchParams(opts.body));
+      window.mockSold.push(body);
+      return json({ success: true, requires_confirmation: 1, needs_mobile_confirmation: true });
+    }
+    return json({}, 404);
+  };
+  window.confirm = (msg) => { window.lastConfirm = msg; return true; };
+</script>
+<script src="../src/page-bridge.js"></script>
+<script src="../src/fees.js"></script>
+<script src="../src/rate-limiter.js"></script>
+<script src="../src/steam-api.js"></script>
+<script src="../src/panel.js"></script>
+<script src="../src/content.js"></script>
+<script>
+  // Fast intervals for the mock only.
+  store.sfsSettings = { priceIntervalMs: 50, sellIntervalMs: 50 };
+</script>
+</body>
+</html>
