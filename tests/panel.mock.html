@@ -7,6 +7,11 @@
 <style>body { background: #1b2838; margin: 0; height: 100vh; }</style>
 </head>
 <body>
+<div class="profile_small_header_bg" style="height:100px;background:#0f1419">
+  <div class="profile_small_header_texture" style="height:100%">
+    <div style="padding:20px;color:#fff;font:20px Arial">Avatar · Name » Inventory</div>
+  </div>
+</div>
 <!--
   Opens the Fast Sell panel against a fake Steam: no network requests leave the page.
   Every fetch to steamcommunity.com is answered by the mock below, and each
@@ -31,10 +36,13 @@
     wallet_publisher_fee_percent_default: '0.10', wallet_fee_base: 0,
   };
   window.GetCurrencyCode = () => 'USD';
+  window.v_currencyformat = (cents) => '$' + (cents / 100).toFixed(2);
 
   // --- fake Steam -----------------------------------------------------------
   const descriptions = [
-    { classid: '1', instanceid: '0', market_hash_name: '440-Scout Card', market_name: 'Scout (Trading Card)', type: 'Team Fortress 2 Trading Card', marketable: 1 },
+    { classid: '1', instanceid: '0', market_hash_name: '440-Scout Card', market_name: 'Scout (Trading Card)', type: 'Team Fortress 2 Trading Card', marketable: 1, market_fee_app: 440 },
+    { classid: '5', instanceid: '0', market_hash_name: '440-Heavy Card', market_name: 'Heavy (Trading Card)', type: 'Team Fortress 2 Trading Card', marketable: 1, market_fee_app: 440 },
+    { classid: '6', instanceid: '0', market_hash_name: '440-Medic Card', market_name: 'Medic (Trading Card)', type: 'Team Fortress 2 Trading Card', marketable: 1, market_fee_app: 440 },
     { classid: '2', instanceid: '0', market_hash_name: '753-Sack of Gems', market_name: 'Sack of Gems', type: 'Steam Gems', marketable: 1 },
     { classid: '3', instanceid: '0', market_hash_name: '570-Emoticon', market_name: ':dota: Emoticon', type: 'Dota 2 Emoticon', marketable: 1 },
     { classid: '4', instanceid: '0', market_hash_name: 'Gift', market_name: 'Untradable Gift', type: 'Gift', marketable: 0 },
@@ -46,7 +54,18 @@
     { assetid: '201', classid: '2', instanceid: '0', amount: '7' },
     { assetid: '301', classid: '3', instanceid: '0', amount: '1' },
     { assetid: '401', classid: '4', instanceid: '0', amount: '1' },
+    { assetid: '501', classid: '5', instanceid: '0', amount: '1' },
+    { assetid: '601', classid: '6', instanceid: '0', amount: '1' },
   ];
+  // Market search for one game (bulk lookup)
+  const searchResults = {
+    tag_app_440: [
+      { hash_name: '440-Scout Card', sell_listings: 120, sell_price: 12, sell_price_text: '$0.12' },
+      { hash_name: '440-Heavy Card', sell_listings: 98, sell_price: 14, sell_price_text: '$0.14' },
+      { hash_name: '440-Medic Card', sell_listings: 0, sell_price: 0, sell_price_text: '$0.00' },
+    ],
+  };
+  window.mockSearchCalls = 0;
   const prices = {
     '440-Scout Card': { success: true, lowest_price: '$0.12', median_price: '$0.10', volume: '1,204' },
     '753-Sack of Gems': { success: true, lowest_price: '$0.40', median_price: '$0.41', volume: '88' },
@@ -64,6 +83,11 @@
       window.mockPriceCalls++;
       const p = prices[u.searchParams.get('market_hash_name')];
       return p ? json(p) : json({ success: false }, 500);
+    }
+    if (u.pathname === '/market/search/render/') {
+      window.mockSearchCalls++;
+      const results = searchResults[u.searchParams.get('category_753_Game[]')] || [];
+      return json({ success: true, start: 0, pagesize: 100, total_count: results.length, results });
     }
     if (u.pathname === '/market/sellitem/') {
       const body = Object.fromEntries(new URLSearchParams(opts.body));

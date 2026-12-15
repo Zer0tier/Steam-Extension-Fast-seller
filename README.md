@@ -4,10 +4,11 @@ A Chrome / Edge extension (Manifest V3) for fast selling Steam trading cards and
 
 ## Features
 
-- **Fast Sell panel** on your Steam inventory page (green button bottom-right, or click the toolbar icon).
+- **Fast Sell panel** on your Steam inventory page (big green button on the right of the profile header, or click the toolbar icon).
 - **Bulk select**: tick items one by one or select everything shown; filter by name.
 - **Quantities**: identical items are grouped. Set how many copies to sell (stacked items like gems sell as one listing per stack).
 - **Price check**: pulls the lowest listing, median sale price and 24h volume from the Steam Market, cached for 10 minutes.
+- **Fast bulk pricing for trading cards**: with the default "Lowest listing" rule, Steam items are priced one game at a time with a single market search that covers every card, foil, background and emoticon of that game, instead of one request per item. Results are only used when they come back in your wallet currency; anything else falls back to a normal per-item check. Fresh cached prices cost no request at all, and the log says how many requests each check used.
 - **Pricing rules**: base the price on the lowest listing, the median, or the higher of the two, plus or minus a few cents (default: undercut the lowest listing by 1 cent). Type a price in any row to override it.
 - **Fee-aware**: shows what the buyer pays and what you actually receive, using the same fee math as Steam's own sell dialog (and the item's own publisher fee where it has one).
 - **Safety**: confirmation before listing with the total you'll receive, a warning for items priced far below their median sale, a Stop button, and sold rows are deselected so nothing is listed twice.

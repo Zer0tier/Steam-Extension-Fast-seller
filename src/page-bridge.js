@@ -28,7 +28,14 @@
     } catch (e) {
       /* ignore */
     }
+    let priceSample = null;
+    try {
+      if (w.v_currencyformat && currencyCode) priceSample = w.v_currencyformat(123, currencyCode);
+    } catch (e) {
+      /* ignore */
+    }
     return {
+      priceSample,
       steamId: w.g_steamID || null,
       sessionId: w.g_sessionID || null,
       ownerSteamId: owner && owner.strSteamId ? String(owner.strSteamId) : null,

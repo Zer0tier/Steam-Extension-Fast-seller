@@ -43,6 +43,12 @@
     });
   }
 
+  // "A$ 1,23" -> "A$"; "1,23€" -> "€". Used to tell currencies apart.
+  function currencySignature(text) {
+    if (!text) return '';
+    return String(text).replace(/[\d.,\s ]/g, '');
+  }
+
   function isRateLimitMessage(msg) {
     return /too many|try again later|rate limit/i.test(msg || '');
   }
@@ -68,6 +74,7 @@
       this.page = await getPageInfo();
       this.sessionId = this.page.sessionId || getCookie('sessionid');
       this.wallet = this.page.wallet || null;
+      this.learnCurrency(this.page.priceSample);
       return this.page;
     }
 
@@ -132,14 +139,90 @@
       return (this.wallet && this.wallet.wallet_currency) || this.settings.fallbackCurrency || 1;
     }
 
+    cacheKey(appId, marketHashName) {
+      return `${this.currencyId()}|${appId}|${marketHashName}`;
+    }
+
+    // A cached price that is still fresh. Entries from a bulk search have no
+    // median/volume, so they only count when `needFull` is false.
+    async getCachedPrice(appId, marketHashName, { needFull = false } = {}) {
+      await this.loadCache();
+      const cached = this.priceCache[this.cacheKey(appId, marketHashName)];
+      if (!cached || Date.now() - cached.at >= this.settings.cacheMinutes * 60000) return null;
+      if (needFull && cached.source === 'search') return null;
+      return Object.assign({ cached: true }, cached);
+    }
+
+    // Remember how prices in the wallet currency look ("A$", "€", "pуб." ...) so
+    // bulk search results are only trusted when they are in the same currency.
+    learnCurrency(text) {
+      const sig = currencySignature(text);
+      if (sig && !this.currencySig) this.currencySig = sig;
+    }
+
+    // Bulk lookup: one market search returns the lowest listing of every item of
+    // one game (cards, foils, backgrounds, emoticons, boosters) in the Steam
+    // inventory (app 753). Saves a request per item. Returns the number of
+    // prices stored; 0 when the results could not be trusted.
+    async prefetchSteamGamePrices(gameAppId, { signal } = {}) {
+      if (!this.currencySig) return 0;
+      await this.loadCache();
+      let stored = 0;
+      for (let start = 0; start < 500; start += 100) {
+        const params = new URLSearchParams({
+          query: '',
+          start: String(start),
+          count: '100',
+          search_descriptions: '0',
+          sort_column: 'name',
+          sort_dir: 'asc',
+          appid: '753',
+          norender: '1',
+          l: 'english',
+          currency: String(this.currencyId()),
+        });
+        params.append('category_753_Game[]', `tag_app_${gameAppId}`);
+        let res;
+        for (let attempt = 0; attempt < 4; attempt++) {
+          res = await this.priceLimiter.schedule(
+            () => fetch(`${ORIGIN}/market/search/render/?${params}`, { credentials: 'include', signal }),
+            { signal }
+          );
+          if (res.status !== 429) break;
+          const ms = this.priceLimiter.backoff();
+          this.log(`Steam rate-limited price checks. Pausing ${Math.round(ms / 1000)}s.`);
+        }
+        if (!res.ok) return stored;
+        this.priceLimiter.ok();
+        const data = await res.json().catch(() => null);
+        if (!data || !data.success || !Array.isArray(data.results)) return stored;
+        const now = Date.now();
+        for (const r of data.results) {
+          const name = r.hash_name || (r.asset_description && r.asset_description.market_hash_name);
+          if (!name) continue;
+          const listings = parseInt(r.sell_listings, 10) || 0;
+          let lowest = null;
+          if (listings > 0) {
+            if (currencySignature(r.sell_price_text) !== this.currencySig) return stored; // other currency: don't trust
+            lowest = parsePrice(r.sell_price_text);
+          }
+          this.priceCache[this.cacheKey('753', name)] = { lowest, median: null, volume: null, listings, at: now, source: 'search' };
+          stored++;
+        }
+        if (start + 100 >= (data.total_count || 0)) break;
+      }
+      await this.saveCache();
+      return stored;
+    }
+
     // Returns { lowest, median, volume, at } with prices in minor units.
     async getPrice(appId, marketHashName, { force = false, signal } = {}) {
       await this.loadCache();
       const currency = this.currencyId();
       const key = `${currency}|${appId}|${marketHashName}`;
-      const cached = this.priceCache[key];
-      if (!force && cached && Date.now() - cached.at < this.settings.cacheMinutes * 60000) {
-        return Object.assign({ cached: true }, cached);
+      if (!force) {
+        const cached = await this.getCachedPrice(appId, marketHashName, { needFull: true });
+        if (cached) return cached;
       }
 
       for (let attempt = 0; attempt < 4; attempt++) {
@@ -165,6 +248,7 @@
         this.priceLimiter.ok();
         const data = await res.json();
         if (!data || !data.success) throw new SteamError('Steam has no price for this item.');
+        this.learnCurrency(data.lowest_price || data.median_price);
         const entry = {
           lowest: parsePrice(data.lowest_price),
           median: parsePrice(data.median_price),
@@ -258,6 +342,10 @@
           icon: d.icon_url || null,
           nameColor: d.name_color || null,
           marketable: !!d.marketable,
+          // For Steam items (app 753): the game a card/background/emote belongs to.
+          gameAppId: d.market_fee_app
+            ? String(d.market_fee_app)
+            : ((d.market_hash_name || '').match(/^(\d+)-/) || [])[1] || null,
           publisherFee: d.market_fee !== undefined && d.market_fee !== null ? d.market_fee : null,
           assets: [],
           total: 0,

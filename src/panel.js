@@ -280,7 +280,19 @@
       this.renderRows();
     }
 
-    async checkPrices({ rows } = {}) {
+    applyPrice(row, price, label) {
+      row.price = price;
+      this.autoPrice(row);
+      this.setStatus(row, label, '');
+    }
+
+    // Price checking, cheapest first:
+    //  1. fresh prices from the cache cost nothing;
+    //  2. Steam items (app 753) are looked up per game with one market search
+    //     that covers every card, foil, background and emote of that game;
+    //  3. whatever is left is checked one item at a time.
+    // Steps 2 and 3 share one rate limiter, so Steam sees the same request pace.
+    async checkPrices({ rows, force = false } = {}) {
       rows = rows || this.selectedRows();
       if (!rows.length) {
         this.log('Select some items first.');
@@ -288,16 +300,67 @@
       }
       this.setBusy(true);
       const signal = this.abort.signal;
+      const needFull = this.settings.priceMode !== 'lowest';
       let done = 0;
-      if (rows.length > 1) {
-        this.log(`Checking prices for ${rows.length} item types (one every ~${this.settings.priceIntervalMs / 1000}s).`);
-      }
+      const tick = () => this.setProgress(++done, rows.length);
+      let requests = 0;
       try {
+        let todo = [];
         for (const row of rows) {
-          if (signal.aborted) break;
-          await this.fetchRowPrice(row, signal);
-          this.setProgress(++done, rows.length);
+          const cached = !force && row.marketHashName
+            ? await this.api.getCachedPrice(row.appId, row.marketHashName, { needFull })
+            : null;
+          if (cached) {
+            this.applyPrice(row, cached, 'Price (cached)');
+            tick();
+          } else {
+            todo.push(row);
+          }
         }
+
+        if (!needFull && todo.length > 1) {
+          const byGame = new Map();
+          for (const row of todo) {
+            if (row.appId !== '753' || !row.gameAppId) continue;
+            if (!byGame.has(row.gameAppId)) byGame.set(row.gameAppId, []);
+            byGame.get(row.gameAppId).push(row);
+          }
+          for (const [game, gameRows] of byGame) {
+            if (signal.aborted) break;
+            if (gameRows.length < 2) continue; // a single item is just as cheap to check directly
+            if (!this.api.currencySig) {
+              // Learn the wallet currency's format from one normal check first.
+              await this.fetchRowPrice(gameRows.shift(), signal);
+              requests++;
+              tick();
+              todo = todo.filter((r) => r.price === null || r.price === undefined);
+            }
+            gameRows.forEach((r) => this.setStatus(r, 'Checking price…', 'busy'));
+            const stored = await this.api.prefetchSteamGamePrices(game, { signal });
+            requests++;
+            for (const row of gameRows) {
+              const cached = stored ? await this.api.getCachedPrice(row.appId, row.marketHashName) : null;
+              if (cached) {
+                this.applyPrice(row, Object.assign(cached, { cached: false }), cached.lowest ? 'Price checked (bulk)' : 'No listings');
+                todo = todo.filter((r) => r !== row);
+                tick();
+              } else {
+                this.setStatus(row, '', '');
+              }
+            }
+          }
+        }
+
+        if (todo.length > 1) {
+          this.log(`Checking ${todo.length} item price(s) one by one (one every ~${this.settings.priceIntervalMs / 1000}s).`);
+        }
+        for (const row of todo) {
+          if (signal.aborted) break;
+          await this.fetchRowPrice(row, signal, force);
+          requests++;
+          tick();
+        }
+        if (rows.length > 1) this.log(`Priced ${rows.length} item type(s) with ${requests} request(s) to Steam.`);
       } catch (e) {
         if (e.name !== 'AbortError') this.log(`Price check stopped: ${e.message}`);
       } finally {
@@ -307,14 +370,14 @@
       }
     }
 
-    async fetchRowPrice(row, signal) {
+    async fetchRowPrice(row, signal, force = false) {
       if (!row.marketHashName) {
         this.setStatus(row, 'No market name', 'err');
         return;
       }
       this.setStatus(row, 'Checking price…', 'busy');
       try {
-        row.price = await this.api.getPrice(row.appId, row.marketHashName, { signal });
+        row.price = await this.api.getPrice(row.appId, row.marketHashName, { signal, force });
         this.autoPrice(row);
         this.setStatus(row, row.price.cached ? 'Price (cached)' : 'Price checked', '');
       } catch (e) {
@@ -539,7 +602,7 @@
       const checkOne = el('button', { class: 'sfs-mini', title: 'Check this price now', text: '↻', disabled: !row.marketable,
         onclick: async () => {
           if (this.busy) return;
-          await this.checkPrices({ rows: [row] });
+          await this.checkPrices({ rows: [row], force: true });
         } });
 
       row.lowestCell = el('td', { class: 'sfs-r', text: row.price ? this.money(row.price.lowest) : '–' });
